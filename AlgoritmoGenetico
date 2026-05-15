@@ -1,0 +1,203 @@
+import pygame
+import random
+import math
+
+# ----------------------------
+# CONFIGURACIÓN
+# ----------------------------
+WIDTH, HEIGHT = 600, 600
+POPULATION_SIZE = 100
+LIFESPAN = 300
+TARGET_RADIUS = 10
+
+BASE_MUTATION = 0.2
+MIN_MUTATION = 0.01
+
+MAX_SPEED = 4
+
+# ----------------------------
+# OBSTÁCULOS
+# ----------------------------
+obstacles = [
+    pygame.Rect(150, 250, 300, 20),
+    pygame.Rect(100, 400, 400, 20)
+]
+
+# ----------------------------
+# CLASE ADN
+# ----------------------------
+class DNA:
+    def __init__(self):
+        self.moves = [
+            pygame.Vector2(
+                random.uniform(-1, 1),
+                random.uniform(-1, 1)
+            ).normalize() * MAX_SPEED
+            for _ in range(LIFESPAN)
+        ]
+
+    def crossover(self, partner):
+        child = DNA()
+        midpoint = random.randint(0, LIFESPAN - 1)
+        for i in range(LIFESPAN):
+            child.moves[i] = self.moves[i] if i < midpoint else partner.moves[i]
+        return child
+
+    def mutate(self, rate):
+        for i in range(LIFESPAN):
+            if random.random() < rate:
+                self.moves[i] = pygame.Vector2(
+                    random.uniform(-1, 1),
+                    random.uniform(-1, 1)
+                ).normalize() * MAX_SPEED
+
+
+# ----------------------------
+# INDIVIDUO
+# ----------------------------
+class Individual:
+    def __init__(self, dna=None):
+        self.pos = pygame.Vector2(WIDTH/2, HEIGHT-20)
+        self.vel = pygame.Vector2(0, 0)
+        self.dna = dna if dna else DNA()
+        self.fitness = 0
+        self.completed = False
+        self.crashed = False
+
+    def update(self, step, target, obstacles):
+        if self.completed or self.crashed:
+            return
+
+        self.vel += self.dna.moves[step]
+        self.vel *= 0.95
+        self.pos += self.vel
+
+        if self.pos.distance_to(target) < TARGET_RADIUS:
+            self.completed = True
+
+        if self.pos.x < 0 or self.pos.x > WIDTH or self.pos.y < 0 or self.pos.y > HEIGHT:
+            self.crashed = True
+
+        for obs in obstacles:
+            if obs.collidepoint(self.pos.x, self.pos.y):
+                self.crashed = True
+
+    def calculate_fitness(self, target):
+        d = self.pos.distance_to(target)
+        self.fitness = 1 / (d + 1)
+
+        if self.completed:
+            self.fitness *= 10
+        if self.crashed:
+            self.fitness *= 0.1
+
+    def draw(self, screen, best=False):
+        color = (255, 50, 50) if best else (200, 200, 200)
+        pygame.draw.circle(screen, color, self.pos, 3)
+
+
+# ----------------------------
+# POBLACIÓN
+# ----------------------------
+class Population:
+    def __init__(self):
+        self.individuals = [Individual() for _ in range(POPULATION_SIZE)]
+        self.generation = 1
+        self.best = self.individuals[0]
+
+    def update(self, step, target, obstacles):
+        for ind in self.individuals:
+            ind.update(step, target, obstacles)
+
+    def evaluate(self, target):
+        for ind in self.individuals:
+            ind.calculate_fitness(target)
+
+        self.best = max(self.individuals, key=lambda i: i.fitness)
+
+    def natural_selection(self):
+        self.individuals.sort(key=lambda i: i.fitness, reverse=True)
+
+        new_pop = [self.individuals[0]]
+
+        total_fit = sum(i.fitness for i in self.individuals)
+
+        def pick():
+            r = random.uniform(0, total_fit)
+            running = 0
+            for i in self.individuals:
+                running += i.fitness
+                if running > r:
+                    return i
+            return self.individuals[-1] # Fallback en caso de que ocurra un error de redondeo
+
+        mutation_rate = max(
+            MIN_MUTATION,
+            BASE_MUTATION - self.generation * 0.002
+        )
+
+        while len(new_pop) < POPULATION_SIZE:
+            parent1 = pick()
+            parent2 = pick()
+            child_dna = parent1.dna.crossover(parent2.dna)
+            child_dna.mutate(mutation_rate)
+            new_pop.append(Individual(child_dna))
+
+        self.individuals = new_pop
+        self.generation += 1
+
+
+# ----------------------------
+# MAIN
+# ----------------------------
+def main():
+    pygame.init()
+    screen = pygame.display.set_mode((WIDTH, HEIGHT))
+    clock = pygame.time.Clock()
+
+    target = pygame.Vector2(WIDTH/2, 60)
+    population = Population()
+
+    step = 0
+    font = pygame.font.SysFont(None, 24)
+
+    running = True
+    while running:
+        clock.tick(60)
+
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                running = False
+
+        screen.fill((25, 25, 25))
+
+        pygame.draw.circle(screen, (0, 255, 0), target, TARGET_RADIUS)
+
+        for obs in obstacles:
+            pygame.draw.rect(screen, (0, 0, 255), obs)
+
+        population.update(step, target, obstacles)
+
+        for ind in population.individuals:
+            ind.draw(screen)
+
+        if population.best:
+            population.best.draw(screen, best=True)
+
+        text = font.render(f"Gen: {population.generation}", True, (255,255,255))
+        screen.blit(text, (10, 10))
+
+        pygame.display.flip()
+
+        step += 1
+
+        if step >= LIFESPAN:
+            population.evaluate(target)
+            population.natural_selection()
+            step = 0
+
+    pygame.quit()
+
+
+if __name__ == "__main__":
+    main()
